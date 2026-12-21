@@ -33,12 +33,12 @@ io.on("connection", socket => {
     const r=roomFor(room);
     if(role==="player") {
       const id=socket.id;
-      r.players.set(id,{id,name:String(name).slice(0,18),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false});
+      r.players.set(id,{id,name:String(name).slice(0,18),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false,instagramBonus:false,bonusApplied:false});
       socket.emit("joined",{id,room});
     }
     socket.emit("state",snapshot(room)); broadcast(room);
   });
-  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
+  socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;} broadcast(socket.data.room); });\n  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
   socket.on("volume", value => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
     if(!p || !r.running || r.mode!=="team") return;
@@ -75,7 +75,7 @@ io.on("connection", socket => {
     const id=socket.data.room||"RACE"; const r=roomFor(id);
     if(action==="start"){
       if(r.countdownTimer)clearTimeout(r.countdownTimer);
-      r.running=false;r.mode="team";r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;});
+      r.running=false;r.mode="team";r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.bonusApplied=false;if(p.instagramBonus){p.progress=1.5;p.bonusApplied=true;}});
       const startAt=Date.now()+4000;io.to(id).emit("countdown",{startAt});broadcast(id);
       r.countdownTimer=setTimeout(()=>{r.running=true;r.startedAt=Date.now();r.countdownTimer=null;broadcast(id);},4000);
     }
