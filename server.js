@@ -6,7 +6,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 const rooms = new Map();
-const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","dump-truck","zaz-968","luaz-969m","police-prius","ambulance","motorcycle","scooter","bicycle-ukraina","tractor","bogdan-atb","porsche-gt3"]);
+const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","zaz-968","luaz-969m","police-prius","bogdan-atb","dump-truck","motorcycle","scooter","bicycle-ukraina","tractor","ambulance","rally-car","jeep-wrangler","porsche-cayman","bus"]);
 
 function roomFor(id) {
   if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null });
