@@ -48,7 +48,7 @@ io.on("connection", socket => {
     if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
     broadcast(socket.data.room);
   });
-  socket.on("solo-start", ({name,car,color}) => { return;
+  socket.on("solo-start", ({name,car,color}) => {
     const r=roomFor(socket.data.room||"RACE");
     if(r.mode!=="solo")return;r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:CARS.has(car)?car:"porsche-911",progress:0,elapsedMs:0,finished:false});
     broadcast(socket.data.room);
