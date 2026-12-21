@@ -3,6 +3,7 @@ const http = require("http");
 const { Server } = require("socket.io");
 const path = require("path");
 const fs = require("fs");
+const QRCode = require("qrcode");
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
@@ -44,6 +45,18 @@ function clearCurrentRace(r){
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
 
 app.get("/cars/cars-sprite.webp", (_,res)=>{const data=[1,2,3,4].map(n=>fs.readFileSync(path.join(__dirname,"public/cars",`sprite-part-${n}.txt`),"utf8")).join("");res.type("image/webp").send(Buffer.from(data,"base64"));});
+app.get("/qr.svg", async (req,res)=>{
+  const room=String(req.query.room||"").toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,12);
+  if(!room)return res.status(400).send("Room required");
+  try{
+    const secure=req.secure||String(req.get("x-forwarded-proto")||"").split(",")[0].trim()==="https";
+    const origin=(secure?"https":"http")+"://"+req.get("host");
+    const joinUrl=new URL("/join",origin);
+    joinUrl.searchParams.set("room",room);
+    const svg=await QRCode.toString(joinUrl.href,{type:"svg",width:240,margin:4,errorCorrectionLevel:"M"});
+    res.set("Cache-Control","private, max-age=86400").type("image/svg+xml").send(svg);
+  }catch(e){res.status(500).send("QR unavailable");}
+});
 app.use(express.static(path.join(__dirname, "public")));
 app.get("/healthz", (_,res)=>res.json({ok:true}));
 app.get("*", (_,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
