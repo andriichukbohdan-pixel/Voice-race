@@ -19,7 +19,7 @@
 
 .race-lane.finished .race-car{animation:finish-bounce .55s ease 2}.race-lane.finished .lane-percent{color:var(--lime)}
 .arena-empty{text-align:center;padding:38px 12px;color:#91a6c5;font-weight:700}.arena-empty strong{display:block;font-size:22px;color:#eaf4ff;margin-bottom:7px}
-@keyframes finish-bounce{50%{transform:translateY(-80%) scale(1.18)}}
+@keyframes finish-bounce{50%{filter:drop-shadow(0 3px 4px #000) drop-shadow(0 0 13px var(--car-glow))}}
 @media(max-width:760px){.race-arena{padding:13px 8px}.race-lane{grid-template-columns:23px minmax(0,1fr);gap:6px;padding:9px 4px}.lane-info{font-size:12px}.track-road{--race-car-width:min(110px,48%);height:62px}.race-car{height:52px}}
 \n@media(max-width:760px){.wrap{padding:16px}.grid{grid-template-columns:1fr}.sideqr{display:none}.hero{padding-top:20px}.panel{padding:16px}}
 
