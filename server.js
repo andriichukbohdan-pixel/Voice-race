@@ -10,24 +10,36 @@ const rooms = new Map();
 const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","zaz-968","luaz-969m","police-prius","bogdan-atb","dump-truck","motorcycle","scooter","bicycle-ukraina","tractor","ambulance","rally-car","jeep-wrangler","porsche-cayman","bus"]);
 
 function roomFor(id) {
-  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null });
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null, phase:"idle", teamParticipants:new Set(), teamFinishers:[], soloFinishers:new Map() });
   return rooms.get(id);
 }
 function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
-    players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
-    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()] };
+    players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false, finishPlace:p.finishPlace||null })),
+    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()], phase:r.phase, podium:r.mode==="solo" ? (r.soloRuns.size===0 ? [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,3) : []) : ((r.phase==="finished"||r.phase==="paused"||r.teamFinishers.length>=3) ? r.teamFinishers.slice(0,3) : []) };
 }
 function saveRecord(r,mode,name,timeMs) {
   const record={mode,name,timeMs:Math.max(1,Math.round(timeMs)),date:Date.now()};
   r.leaderboard.push(record);
   r.leaderboard=["team","solo"].flatMap(m=>r.leaderboard.filter(x=>x.mode===m).sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,30));
 }
+function cleanName(name){return String(name??"").trim().slice(0,18)||"Гравець";}
+function maybeEndTeam(r){
+  if(r.mode==="team"&&r.running&&[...r.teamParticipants].every(id=>!r.players.has(id)||r.players.get(id).finished)){
+    r.running=false;r.phase="finished";
+  }
+}
 function finishTeam(r,p) {
-  if(p.progress<100||p.finished||!r.running||!r.startedAt) return;
-  p.finished=true;
-  saveRecord(r,"team",p.name,Date.now()-r.startedAt);
+  if(p.progress<100||p.finished||!r.running||!r.startedAt||!r.teamParticipants.has(p.id)) return;
+  p.finished=true;p.volume=0;p.finishPlace=r.teamFinishers.length+1;
+  const timeMs=Math.max(1,Date.now()-r.startedAt);
+  r.teamFinishers.push({id:p.id,name:p.name,car:p.car,timeMs,place:p.finishPlace,date:Date.now()});
+  saveRecord(r,"team",p.name,timeMs);maybeEndTeam(r);
+}
+function clearCurrentRace(r){
+  r.running=false;r.startedAt=0;r.phase="idle";r.teamParticipants.clear();r.teamFinishers=[];r.soloRuns.clear();r.soloFinishers.clear();
+  r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.finishPlace=null;p.bonusApplied=false;});
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
 
@@ -43,16 +55,18 @@ io.on("connection", socket => {
     const r=roomFor(room);
     if(role==="player") {
       const id=socket.id;
-      r.players.set(id,{id,name:String(name).slice(0,18),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false,instagramBonus:false,bonusApplied:false});
+      r.players.set(id,{id,name:cleanName(name),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false,instagramBonus:false,bonusApplied:false});
       socket.emit("joined",{id,room});
     }
     socket.emit("state",snapshot(room)); broadcast(room);
   });
-  socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;finishTeam(r,p);} broadcast(socket.data.room); });
-  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
+  socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&r.teamParticipants.has(p.id)&&!p.finished&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;finishTeam(r,p);} broadcast(socket.data.room); });
+  socket.on("customize", ({color,car,name}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return;
+    if(typeof name==="string"){p.name=cleanName(name);const run=r.soloRuns.get(socket.id);if(run)run.name=p.name;const teamResult=r.teamFinishers.find(x=>x.id===p.id);if(teamResult)teamResult.name=p.name;const soloResult=r.soloFinishers.get(p.id);if(soloResult)soloResult.name=p.name;}
+    if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
   socket.on("volume", value => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
-    if(!p || p.finished || !r.running || r.mode!=="team") return;
+    if(!p || p.finished || !r.running || r.mode!=="team" || !r.teamParticipants.has(p.id)) return;
     p.volume=Math.max(0,Math.min(1,Number(value)||0));
     p.progress=Math.min(100,p.progress + p.volume*0.58);
     finishTeam(r,p);
@@ -60,40 +74,48 @@ io.on("connection", socket => {
   });
   socket.on("solo-start", ({name,car,color}) => {
     const r=roomFor(socket.data.room||"RACE");
-    if(r.mode!=="solo")return;r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:CARS.has(car)?car:"porsche-911",progress:0,elapsedMs:0,finished:false});
+    if(r.mode!=="solo"||!r.players.has(socket.id))return;const player=r.players.get(socket.id);player.name=cleanName(name||player.name);r.soloRuns.set(socket.id,{id:socket.id,name:player.name,color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:CARS.has(car)?car:"porsche-911",progress:0,elapsedMs:0,finished:false});
     broadcast(socket.data.room);
   });
   socket.on("solo-progress", ({name,progress,elapsedMs}) => {
     const r=roomFor(socket.data.room||"RACE");
     const run=r.soloRuns.get(socket.id);
     if(r.mode!=="solo"||!run) return;
-    run.name=String(name||run.name).slice(0,18);
+    run.name=cleanName(name||run.name);
     run.progress=Math.max(0,Math.min(100,Number(progress)||0));
     run.elapsedMs=Math.max(0,Number(elapsedMs)||0);
     broadcast(socket.data.room);
   });
   socket.on("solo-result", ({name,timeMs}) => {
     const r=roomFor(socket.data.room||"RACE");
+    const run=r.soloRuns.get(socket.id);
+    if(r.mode!=="solo"||!run)return;
     r.soloRuns.delete(socket.id);
-    const time=Math.max(1,Math.round(Number(timeMs)||0));
-    if(time<=30000){saveRecord(r,"solo",String(name||"Гравець").slice(0,18),time);}
+    const time=Math.round(Number(timeMs));
+    if(Number.isFinite(time)&&time>0&&time<=30000){
+      const result={id:socket.id,name:cleanName(name||run.name),car:run.car,timeMs:time,date:Date.now()};
+      const previous=r.soloFinishers.get(socket.id);
+      if(!previous||time<previous.timeMs)r.soloFinishers.set(socket.id,result);
+      saveRecord(r,"solo",result.name,time);
+    }
     broadcast(socket.data.room);
   });
+  socket.on("solo-abort",()=>{const r=roomFor(socket.data.room||"RACE");if(r.soloRuns.delete(socket.id))broadcast(socket.data.room);});
   socket.on("host", ({action,mode}) => {
     if(socket.data.role!=="host") return;
     const id=socket.data.room||"RACE"; const r=roomFor(id);
     if(action==="start" && r.mode==="team"){
       if(r.countdownTimer)clearTimeout(r.countdownTimer);
-      r.running=false;r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.bonusApplied=false;if(p.instagramBonus){p.progress=1.5;p.bonusApplied=true;}});
+      clearCurrentRace(r);r.phase="countdown";r.players.forEach(p=>{if(p.instagramBonus){p.progress=1.5;p.bonusApplied=true;}});
       const startAt=Date.now()+4000;io.to(id).emit("countdown",{startAt});broadcast(id);
-      r.countdownTimer=setTimeout(()=>{r.running=true;r.startedAt=Date.now();r.countdownTimer=null;broadcast(id);},4000);
+      r.countdownTimer=setTimeout(()=>{r.running=true;r.phase="running";r.startedAt=Date.now();r.teamParticipants=new Set(r.players.keys());r.players.forEach(p=>{if(p.instagramBonus&&!p.bonusApplied){p.progress=1.5;p.bonusApplied=true;}});r.countdownTimer=null;maybeEndTeam(r);broadcast(id);},4000);
     }
-    if(action==="stop"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;}
-    if(action==="reset"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;r.players.clear();r.soloRuns.clear();}
-    if(action==="mode"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.mode=mode==="solo"?"solo":"team";r.running=false;r.soloRuns.clear();r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;});}
+    if(action==="stop"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;r.phase=r.teamFinishers.length?"finished":"paused";}
+    if(action==="reset"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}clearCurrentRace(r);}
+    if(action==="mode"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.mode=mode==="solo"?"solo":"team";clearCurrentRace(r);}
     broadcast(id);
   });
-  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);r.soloRuns.delete(socket.id);broadcast(id);});
+  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);r.soloRuns.delete(socket.id);maybeEndTeam(r);broadcast(id);});
 });
 const port=process.env.PORT||3000;
 server.listen(port,"0.0.0.0",()=>console.log("Voice Race listening on "+port));
