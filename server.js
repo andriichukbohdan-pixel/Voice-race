@@ -43,10 +43,13 @@ io.on("connection", socket => {
     if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
     broadcast(socket.data.room);
   });
-  socket.on("solo-result", ({name,score}) => {
+  socket.on("solo-result", ({name,timeMs}) => {
     const r=roomFor(socket.data.room||"RACE");
-    r.leaderboard.push({name:String(name||"Гравець").slice(0,18),score:Math.max(0,Math.round(Number(score)||0)),date:Date.now()});
-    r.leaderboard.sort((a,b)=>b.score-a.score); r.leaderboard=r.leaderboard.slice(0,30); broadcast(socket.data.room);
+    const time=Math.max(1,Math.round(Number(timeMs)||0));
+    if(time<=30000){r.leaderboard.push({mode:"solo",name:String(name||"Гравець").slice(0,18),timeMs:time,date:Date.now()});}
+    const solo=r.leaderboard.filter(x=>x.mode==="solo").sort((a,b)=>a.timeMs-b.timeMs);
+    const team=r.leaderboard.filter(x=>x.mode!=="solo").sort((a,b)=>b.score-a.score);
+    r.leaderboard=[...solo,...team].slice(0,30); broadcast(socket.data.room);
   });
   socket.on("host", ({action,mode}) => {
     const id=socket.data.room||"RACE"; const r=roomFor(id);
