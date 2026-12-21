@@ -43,7 +43,7 @@ io.on("connection", socket => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
     if(!p || !r.running || r.mode!=="team") return;
     p.volume=Math.max(0,Math.min(1,Number(value)||0));
-    p.progress=Math.min(100,p.progress + p.volume*1.65);
+    p.progress=Math.min(100,p.progress + p.volume*0.32);
     if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
     broadcast(socket.data.room);
   });
