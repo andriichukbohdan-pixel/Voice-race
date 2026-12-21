@@ -8,14 +8,14 @@ const io = new Server(server, { cors: { origin: "*" } });
 const rooms = new Map();
 
 function roomFor(id) {
-  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [] });
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map() });
   return rooms.get(id);
 }
 function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
     players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
-    leaderboard: r.leaderboard.slice(0,10) };
+    leaderboard: r.leaderboard.slice(0,10), soloRuns: [...r.soloRuns.values()] };
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
 
@@ -43,8 +43,23 @@ io.on("connection", socket => {
     if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
     broadcast(socket.data.room);
   });
+  socket.on("solo-start", ({name}) => {
+    const r=roomFor(socket.data.room||"RACE");
+    r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:"#43d9ff",progress:0,elapsedMs:0,finished:false});
+    broadcast(socket.data.room);
+  });
+  socket.on("solo-progress", ({name,progress,elapsedMs}) => {
+    const r=roomFor(socket.data.room||"RACE");
+    const run=r.soloRuns.get(socket.id);
+    if(!run) return;
+    run.name=String(name||run.name).slice(0,18);
+    run.progress=Math.max(0,Math.min(100,Number(progress)||0));
+    run.elapsedMs=Math.max(0,Number(elapsedMs)||0);
+    broadcast(socket.data.room);
+  });
   socket.on("solo-result", ({name,timeMs}) => {
     const r=roomFor(socket.data.room||"RACE");
+    r.soloRuns.delete(socket.id);
     const time=Math.max(1,Math.round(Number(timeMs)||0));
     if(time<=30000){r.leaderboard.push({mode:"solo",name:String(name||"Гравець").slice(0,18),timeMs:time,date:Date.now()});}
     const solo=r.leaderboard.filter(x=>x.mode==="solo").sort((a,b)=>a.timeMs-b.timeMs);
@@ -59,7 +74,7 @@ io.on("connection", socket => {
     if(action==="mode"){r.mode=mode||"team";r.running=false;r.players.forEach(p=>{p.progress=0;p.finished=false;});}
     broadcast(id);
   });
-  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);broadcast(id);});
+  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);r.soloRuns.delete(socket.id);broadcast(id);});
 });
 const port=process.env.PORT||3000;
 server.listen(port,"0.0.0.0",()=>console.log("Voice Race listening on "+port));
