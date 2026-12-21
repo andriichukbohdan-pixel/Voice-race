@@ -9,7 +9,7 @@ const rooms = new Map();
 const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","dump-truck","zaz-968","luaz-969m","police-prius","ambulance","motorcycle","scooter","bicycle-ukraina","tractor","bogdan-atb","porsche-gt3"]);
 
 function roomFor(id) {
-  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map() });
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null });
   return rooms.get(id);
 }
 function snapshot(id) {
@@ -70,10 +70,15 @@ io.on("connection", socket => {
   });
   socket.on("host", ({action,mode}) => {
     const id=socket.data.room||"RACE"; const r=roomFor(id);
-    if(action==="start"){r.running=true;r.mode=mode||r.mode;r.startedAt=Date.now();r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;});}
-    if(action==="stop") r.running=false;
-    if(action==="reset"){r.running=false;r.players.clear();}
-    if(action==="mode"){r.mode=mode||"team";r.running=false;r.players.forEach(p=>{p.progress=0;p.finished=false;});}
+    if(action==="start"){
+      if(r.countdownTimer)clearTimeout(r.countdownTimer);
+      r.running=false;r.mode=mode||r.mode;r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;});
+      const startAt=Date.now()+4000;io.to(id).emit("countdown",{startAt});broadcast(id);
+      r.countdownTimer=setTimeout(()=>{r.running=true;r.startedAt=Date.now();r.countdownTimer=null;broadcast(id);},4000);
+    }
+    if(action==="stop"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;}
+    if(action==="reset"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;r.players.clear();r.soloRuns.clear();}
+    if(action==="mode"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.mode=mode||"team";r.running=false;r.players.forEach(p=>{p.progress=0;p.finished=false;});}
     broadcast(id);
   });
   socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);r.soloRuns.delete(socket.id);broadcast(id);});
