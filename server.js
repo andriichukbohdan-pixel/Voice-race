@@ -74,7 +74,7 @@ io.on("connection", socket => {
   socket.on("host", ({action,mode}) => {
     if(socket.data.role!=="host") return;
     const id=socket.data.room||"RACE"; const r=roomFor(id);
-    if(action==="start"){
+    if(action==="start" && r.mode==="team"){
       if(r.countdownTimer)clearTimeout(r.countdownTimer);
       r.running=false;r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.bonusApplied=false;if(p.instagramBonus){p.progress=1.5;p.bonusApplied=true;}});
       const startAt=Date.now()+4000;io.to(id).emit("countdown",{startAt});broadcast(id);
