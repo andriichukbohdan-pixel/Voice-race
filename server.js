@@ -2,6 +2,7 @@ const express = require("express");
 const http = require("http");
 const { Server } = require("socket.io");
 const path = require("path");
+const fs = require("fs");
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
@@ -20,6 +21,7 @@ function snapshot(id) {
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
 
+app.get("/cars/cars-sprite.webp", (_,res)=>{const data=fs.readFileSync(path.join(__dirname,"public/cars/cars-sprite.webp.b64"),"utf8");res.type("image/webp").send(Buffer.from(data,"base64"));});
 app.use(express.static(path.join(__dirname, "public")));
 app.get("/healthz", (_,res)=>res.json({ok:true}));
 app.get("*", (_,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
