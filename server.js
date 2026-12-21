@@ -6,6 +6,7 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 const rooms = new Map();
+const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","dump-truck","zaz-968","luaz-969m","police-prius","ambulance","motorcycle","scooter","bicycle-ukraina","tractor","bogdan-atb","porsche-gt3"]);
 
 function roomFor(id) {
   if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map() });
@@ -14,7 +15,7 @@ function roomFor(id) {
 function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
-    players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
+    players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
     leaderboard: r.leaderboard.slice(0,10), soloRuns: [...r.soloRuns.values()] };
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
@@ -30,12 +31,12 @@ io.on("connection", socket => {
     const r=roomFor(room);
     if(role==="player") {
       const id=socket.id;
-      r.players.set(id,{id,name:String(name).slice(0,18),color,car,volume:0,progress:0,finished:false});
+      r.players.set(id,{id,name:String(name).slice(0,18),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false});
       socket.emit("joined",{id,room});
     }
     socket.emit("state",snapshot(room)); broadcast(room);
   });
-  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(["🏎️","🚗","🚙","🚕","🚓","🚑","🚜","🏁"].includes(car))p.car=car; broadcast(socket.data.room); });
+  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
   socket.on("volume", value => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
     if(!p || !r.running || r.mode!=="team") return;
@@ -46,7 +47,7 @@ io.on("connection", socket => {
   });
   socket.on("solo-start", ({name,car,color}) => {
     const r=roomFor(socket.data.room||"RACE");
-    r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:["🏎️","🚗","🚙","🚕","🚓","🚑","🚜","🏁"].includes(car)?car:"🏎️",progress:0,elapsedMs:0,finished:false});
+    r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:CARS.has(car)?car:"porsche-911",progress:0,elapsedMs:0,finished:false});
     broadcast(socket.data.room);
   });
   socket.on("solo-progress", ({name,progress,elapsedMs}) => {
