@@ -37,7 +37,7 @@
 <div id="teamplayer"><button class="micbtn" id="micbutton" onclick="toggleMic()">🎤 УВІМКНУТИ МІКРОФОН</button><div class="meter"><div id="meterbar"></div></div><p class="muted">Коли ведучий дасть старт — кричи, співай або плескай. Чим гучніше, тим швидше авто.</p></div>
 <div id="soloplayer" class="hidden"><button class="micbtn" id="soloButton" onclick="soloRun()">🎤 ПОЧАТИ СОЛО-ЗАЇЗД</button><div class="score" id="soloscore">0%</div><div class="status" id="solostatus">Подолай дистанцію голосом. Час піде від старту; ліміт — 30 секунд.</div></div>
 </div></section>
-<div class="footer"><span class="footer-cta">Хочеш таку атмосферу на своєму святі? Твій ведучий —</span><div class="footer-links"><a href="https://www.instagram.com/andriichuk.bohdan/" target="_blank" rel="noopener noreferrer">Instagram · @andriichuk.bohdan ↗</a><a href="mailto:andriichuk.bohdan@gmail.com">andriichuk.bohdan@gmail.com</a></div><div>VOICE RACE · Гра для вечірок та корпоративів</div></div></div>
+<div class="footer"><span class="footer-cta">Хочеш таку атмосферу на своєму святі? Твій ведучий —</span><div class="footer-links"><a href="https://www.instagram.com/andriichuk.bohdan/" target="_blank" rel="noopener noreferrer">Instagram · @andriichuk.bohdan ↗</a></div><div>VOICE RACE · Гра для вечірок та корпоративів</div></div></div>
 <script src="/socket.io/socket.io.js"></script><script>
 const params=new URLSearchParams(location.search);const isJoin=location.pathname==="/join"||params.has("join");let room=(params.get("room")||"RACE").toUpperCase();let socket,mode="team",color="#43d9ff",myId=null,audioCtx,stream,analyser,micOn=false,raf=0,soloPeak=0;
 const $=id=>document.getElementById(id);
