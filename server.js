@@ -17,7 +17,17 @@ function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
     players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
-    leaderboard: r.leaderboard.slice(0,10), soloRuns: [...r.soloRuns.values()] };
+    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()] };
+}
+function saveRecord(r,mode,name,timeMs) {
+  const record={mode,name,timeMs:Math.max(1,Math.round(timeMs)),date:Date.now()};
+  r.leaderboard.push(record);
+  r.leaderboard=["team","solo"].flatMap(m=>r.leaderboard.filter(x=>x.mode===m).sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,30));
+}
+function finishTeam(r,p) {
+  if(p.progress<100||p.finished||!r.running||!r.startedAt) return;
+  p.finished=true;
+  saveRecord(r,"team",p.name,Date.now()-r.startedAt);
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
 
@@ -38,14 +48,14 @@ io.on("connection", socket => {
     }
     socket.emit("state",snapshot(room)); broadcast(room);
   });
-  socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;} broadcast(socket.data.room); });
+  socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;finishTeam(r,p);} broadcast(socket.data.room); });
   socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(CARS.has(car))p.car=car; broadcast(socket.data.room); });
   socket.on("volume", value => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
-    if(!p || !r.running || r.mode!=="team") return;
+    if(!p || p.finished || !r.running || r.mode!=="team") return;
     p.volume=Math.max(0,Math.min(1,Number(value)||0));
     p.progress=Math.min(100,p.progress + p.volume*0.58);
-    if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
+    finishTeam(r,p);
     broadcast(socket.data.room);
   });
   socket.on("solo-start", ({name,car,color}) => {
@@ -66,10 +76,8 @@ io.on("connection", socket => {
     const r=roomFor(socket.data.room||"RACE");
     r.soloRuns.delete(socket.id);
     const time=Math.max(1,Math.round(Number(timeMs)||0));
-    if(time<=30000){r.leaderboard.push({mode:"solo",name:String(name||"Гравець").slice(0,18),timeMs:time,date:Date.now()});}
-    const solo=r.leaderboard.filter(x=>x.mode==="solo").sort((a,b)=>a.timeMs-b.timeMs);
-    const team=r.leaderboard.filter(x=>x.mode!=="solo").sort((a,b)=>b.score-a.score);
-    r.leaderboard=[...solo,...team].slice(0,30); broadcast(socket.data.room);
+    if(time<=30000){saveRecord(r,"solo",String(name||"Гравець").slice(0,18),time);}
+    broadcast(socket.data.room);
   });
   socket.on("host", ({action,mode}) => {
     if(socket.data.role!=="host") return;
