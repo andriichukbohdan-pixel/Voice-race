@@ -1,0 +1,62 @@
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+const path = require("path");
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { cors: { origin: "*" } });
+const rooms = new Map();
+
+function roomFor(id) {
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [] });
+  return rooms.get(id);
+}
+function snapshot(id) {
+  const r = roomFor(id);
+  return { room: id, mode: r.mode, running: r.running,
+    players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, volume:p.volume||0, progress:p.progress||0, finished:p.finished||false })),
+    leaderboard: r.leaderboard.slice(0,10) };
+}
+function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
+
+app.use(express.static(path.join(__dirname, "public")));
+app.get("/healthz", (_,res)=>res.json({ok:true}));
+app.get("*", (_,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
+
+io.on("connection", socket => {
+  socket.on("join", ({room="RACE", name="Гравець", color="#38bdf8", role="player"}={}) => {
+    room = String(room).toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,12) || "RACE";
+    socket.data.room=room; socket.data.role=role; socket.join(room);
+    const r=roomFor(room);
+    if(role==="player") {
+      const id=socket.id;
+      r.players.set(id,{id,name:String(name).slice(0,18),color,volume:0,progress:0,finished:false});
+      socket.emit("joined",{id,room});
+    }
+    socket.emit("state",snapshot(room)); broadcast(room);
+  });
+  socket.on("volume", value => {
+    const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
+    if(!p || !r.running || r.mode!=="team") return;
+    p.volume=Math.max(0,Math.min(1,Number(value)||0));
+    p.progress=Math.min(100,p.progress + p.volume*1.65);
+    if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
+    broadcast(socket.data.room);
+  });
+  socket.on("solo-result", ({name,score}) => {
+    const r=roomFor(socket.data.room||"RACE");
+    r.leaderboard.push({name:String(name||"Гравець").slice(0,18),score:Math.max(0,Math.round(Number(score)||0)),date:Date.now()});
+    r.leaderboard.sort((a,b)=>b.score-a.score); r.leaderboard=r.leaderboard.slice(0,30); broadcast(socket.data.room);
+  });
+  socket.on("host", ({action,mode}) => {
+    const id=socket.data.room||"RACE"; const r=roomFor(id);
+    if(action==="start"){r.running=true;r.mode=mode||r.mode;r.startedAt=Date.now();r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;});}
+    if(action==="stop") r.running=false;
+    if(action==="reset"){r.running=false;r.players.clear();}
+    if(action==="mode"){r.mode=mode||"team";r.running=false;r.players.forEach(p=>{p.progress=0;p.finished=false;});}
+    broadcast(id);
+  });
+  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);broadcast(id);});
+});
+const port=process.env.PORT||3000;
+server.listen(port,"0.0.0.0",()=>console.log("Voice Race listening on "+port));
