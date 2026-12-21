@@ -24,17 +24,18 @@ app.get("/healthz", (_,res)=>res.json({ok:true}));
 app.get("*", (_,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
 
 io.on("connection", socket => {
-  socket.on("join", ({room="RACE", name="Гравець", color="#38bdf8", role="player"}={}) => {
+  socket.on("join", ({room="RACE", name="Гравець", color="#38bdf8", car="🏎️", role="player"}={}) => {
     room = String(room).toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,12) || "RACE";
     socket.data.room=room; socket.data.role=role; socket.join(room);
     const r=roomFor(room);
     if(role==="player") {
       const id=socket.id;
-      r.players.set(id,{id,name:String(name).slice(0,18),color,volume:0,progress:0,finished:false});
+      r.players.set(id,{id,name:String(name).slice(0,18),color,car,volume:0,progress:0,finished:false});
       socket.emit("joined",{id,room});
     }
     socket.emit("state",snapshot(room)); broadcast(room);
   });
+  socket.on("customize", ({color,car}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return; if(/^#[0-9a-fA-F]{6}$/.test(String(color||"")))p.color=color; if(["🏎️","🚗","🚙","🚕","🚓","🚑","🚜","🏁"].includes(car))p.car=car; broadcast(socket.data.room); });
   socket.on("volume", value => {
     const r=roomFor(socket.data.room||"RACE"), p=r.players.get(socket.id);
     if(!p || !r.running || r.mode!=="team") return;
@@ -43,9 +44,9 @@ io.on("connection", socket => {
     if(p.progress>=100 && !p.finished) { p.finished=true; r.leaderboard.unshift({name:p.name,score:Math.round(p.progress),date:Date.now()}); r.leaderboard=r.leaderboard.slice(0,30); }
     broadcast(socket.data.room);
   });
-  socket.on("solo-start", ({name}) => {
+  socket.on("solo-start", ({name,car,color}) => {
     const r=roomFor(socket.data.room||"RACE");
-    r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:"#43d9ff",progress:0,elapsedMs:0,finished:false});
+    r.soloRuns.set(socket.id,{id:socket.id,name:String(name||"Гравець").slice(0,18),color:/^#[0-9a-fA-F]{6}$/.test(String(color||""))?color:"#43d9ff",car:["🏎️","🚗","🚙","🚕","🚓","🚑","🚜","🏁"].includes(car)?car:"🏎️",progress:0,elapsedMs:0,finished:false});
     broadcast(socket.data.room);
   });
   socket.on("solo-progress", ({name,progress,elapsedMs}) => {
