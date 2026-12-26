@@ -11,14 +11,21 @@ const rooms = new Map();
 const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","zaz-968","luaz-969m","police-prius","bogdan-atb","dump-truck","motorcycle","scooter","bicycle-ukraina","tractor","ambulance","rally-car","jeep-wrangler","porsche-cayman","bus"]);
 
 function roomFor(id) {
-  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null, countdownStartAt:0, phase:"idle", teamParticipants:new Set(), teamFinishers:[], soloFinishers:new Map() });
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null, countdownStartAt:0, phase:"idle", teamParticipants:new Set(), teamFinishers:[], soloFinishers:new Map(), departed:new Map(), stateTimer:null, phaseKey:"" });
   return rooms.get(id);
+}
+function raceResults(r){
+  if(r.mode==="solo")return [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date);
+  if(r.phase!=="finished"&&r.phase!=="paused")return [];
+  const finished=new Set(r.teamFinishers.map(p=>p.id));
+  const remaining=[...r.teamParticipants].filter(id=>!finished.has(id)).map(id=>r.players.get(id)||r.departed.get(id)).filter(Boolean).sort((a,b)=>b.progress-a.progress);
+  return [...r.teamFinishers,...remaining.map(p=>({id:p.id,name:p.name,car:p.car,progress:p.progress,unfinished:true}))];
 }
 function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
     players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false, finishPlace:p.finishPlace||null })),
-    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()], phase:r.phase, countdown:r.phase==="countdown"?{startAt:r.countdownStartAt,remainingMs:Math.max(0,r.countdownStartAt-Date.now())}:null, podium:r.mode==="solo" ? (r.soloRuns.size===0 ? [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,3) : []) : ((r.phase==="finished"||r.phase==="paused"||r.teamFinishers.length>=3) ? r.teamFinishers.slice(0,3) : []) };
+    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()], phase:r.phase, results:(r.mode==="solo"&&r.soloRuns.size>0)?[]:raceResults(r), countdown:r.phase==="countdown"?{startAt:r.countdownStartAt,remainingMs:Math.max(0,r.countdownStartAt-Date.now())}:null, podium:r.mode==="solo" ? (r.soloRuns.size===0 ? [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,3) : []) : ((r.phase==="finished"||r.phase==="paused"||r.teamFinishers.length>=3) ? r.teamFinishers.slice(0,3) : []) };
 }
 function saveRecord(r,mode,name,timeMs) {
   const record={mode,name,timeMs:Math.max(1,Math.round(timeMs)),date:Date.now()};
@@ -39,10 +46,29 @@ function finishTeam(r,p) {
   saveRecord(r,"team",p.name,timeMs);maybeEndTeam(r);
 }
 function clearCurrentRace(r){
-  r.running=false;r.startedAt=0;r.countdownStartAt=0;r.phase="idle";r.teamParticipants.clear();r.teamFinishers=[];r.soloRuns.clear();r.soloFinishers.clear();
+  r.running=false;r.startedAt=0;r.countdownStartAt=0;r.phase="idle";r.teamParticipants.clear();r.teamFinishers=[];r.departed.clear();r.soloRuns.clear();r.soloFinishers.clear();
   r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.finishPlace=null;p.bonusApplied=false;});
 }
-function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
+// Players need race phase, not the other 99 players' positions.
+const FRAME_MS=100;
+function playerSnapshot(id){
+  const r=roomFor(id);
+  return {room:id,mode:r.mode,running:r.running,phase:r.phase,countdown:r.phase==="countdown"?{startAt:r.countdownStartAt,remainingMs:Math.max(0,r.countdownStartAt-Date.now())}:null,players:[],leaderboard:[],soloRuns:[],podium:[]};
+}
+function flushHost(id,r){
+  if(r.stateTimer!==null){clearTimeout(r.stateTimer);r.stateTimer=null;}
+  io.to(id+":hosts").emit("state",snapshot(id));
+}
+function broadcast(id){
+  const r=roomFor(id),key=[r.mode,r.phase,r.running,r.countdownStartAt].join("|");
+  if(key!==r.phaseKey){
+    r.phaseKey=key;
+    io.to(id+":players").emit("state",playerSnapshot(id));
+    flushHost(id,r);
+    return;
+  }
+  if(r.stateTimer===null)r.stateTimer=setTimeout(()=>{r.stateTimer=null;flushHost(id,r);},FRAME_MS);
+}
 
 app.get("/cars/cars-sprite.webp", (_,res)=>{const data=[1,2,3,4].map(n=>fs.readFileSync(path.join(__dirname,"public/cars",`sprite-part-${n}.txt`),"utf8")).join("");res.type("image/webp").send(Buffer.from(data,"base64"));});
 app.get("/qr.svg", async (req,res)=>{
@@ -64,14 +90,14 @@ app.get("*", (_,res)=>res.sendFile(path.join(__dirname,"public","index.html")));
 io.on("connection", socket => {
   socket.on("join", ({room="RACE", name="Гравець", color="#38bdf8", car="🏎️", role="player"}={}) => {
     room = String(room).toUpperCase().replace(/[^A-Z0-9-]/g,"").slice(0,12) || "RACE";
-    socket.data.room=room; socket.data.role=role; socket.join(room);
+    if(socket.data.room)return;role=role==="host"?"host":"player";socket.data.room=room; socket.data.role=role; socket.join(room);socket.join(room+(role==="host"?":hosts":":players"));
     const r=roomFor(room);
     if(role==="player") {
       const id=socket.id;
       r.players.set(id,{id,name:cleanName(name),color,car:CARS.has(car)?car:"porsche-911",volume:0,progress:0,finished:false,instagramBonus:false,bonusApplied:false});
       socket.emit("joined",{id,room});
     }
-    socket.emit("state",snapshot(room)); broadcast(room);
+    socket.emit("state",role==="host"?snapshot(room):playerSnapshot(room)); broadcast(room);
   });
   socket.on("claim-instagram-bonus", () => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p||p.instagramBonus)return; p.instagramBonus=true; if(r.running&&r.teamParticipants.has(p.id)&&!p.finished&&!p.bonusApplied){p.progress=Math.min(100,(p.progress||0)+1.5);p.bonusApplied=true;finishTeam(r,p);} broadcast(socket.data.room); });
   socket.on("customize", ({color,car,name}={}) => { const r=roomFor(socket.data.room||"RACE"),p=r.players.get(socket.id); if(!p)return;
@@ -128,7 +154,7 @@ io.on("connection", socket => {
     if(action==="mode"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.mode=mode==="solo"?"solo":"team";clearCurrentRace(r);}
     broadcast(id);
   });
-  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);r.players.delete(socket.id);r.soloRuns.delete(socket.id);maybeEndTeam(r);broadcast(id);});
+  socket.on("disconnect",()=>{const id=socket.data.room; if(!id)return; const r=roomFor(id);const p=r.players.get(socket.id);if(p&&r.teamParticipants.has(p.id)&&!p.finished)r.departed.set(p.id,{...p});r.players.delete(socket.id);r.soloRuns.delete(socket.id);maybeEndTeam(r);broadcast(id);});
 });
 const port=process.env.PORT||3000;
 server.listen(port,"0.0.0.0",()=>console.log("Voice Race listening on "+port));
