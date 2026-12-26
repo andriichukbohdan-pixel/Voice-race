@@ -11,14 +11,14 @@ const rooms = new Map();
 const CARS = new Set(["porsche-911","mercedes-s-class","mercedes-g-class","mercedes-vito","zaz-968","luaz-969m","police-prius","bogdan-atb","dump-truck","motorcycle","scooter","bicycle-ukraina","tractor","ambulance","rally-car","jeep-wrangler","porsche-cayman","bus"]);
 
 function roomFor(id) {
-  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null, phase:"idle", teamParticipants:new Set(), teamFinishers:[], soloFinishers:new Map() });
+  if (!rooms.has(id)) rooms.set(id, { players: new Map(), mode: "team", running: false, startedAt: 0, leaderboard: [], soloRuns: new Map(), countdownTimer: null, countdownStartAt:0, phase:"idle", teamParticipants:new Set(), teamFinishers:[], soloFinishers:new Map() });
   return rooms.get(id);
 }
 function snapshot(id) {
   const r = roomFor(id);
   return { room: id, mode: r.mode, running: r.running,
     players: [...r.players.values()].map(p => ({ id:p.id, name:p.name, color:p.color, car:p.car||"porsche-911", volume:p.volume||0, progress:p.progress||0, finished:p.finished||false, finishPlace:p.finishPlace||null })),
-    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()], phase:r.phase, podium:r.mode==="solo" ? (r.soloRuns.size===0 ? [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,3) : []) : ((r.phase==="finished"||r.phase==="paused"||r.teamFinishers.length>=3) ? r.teamFinishers.slice(0,3) : []) };
+    leaderboard: r.leaderboard.filter(x=>x.mode===r.mode).slice(0,10), soloRuns: [...r.soloRuns.values()], phase:r.phase, countdown:r.phase==="countdown"?{startAt:r.countdownStartAt,remainingMs:Math.max(0,r.countdownStartAt-Date.now())}:null, podium:r.mode==="solo" ? (r.soloRuns.size===0 ? [...r.soloFinishers.values()].sort((a,b)=>a.timeMs-b.timeMs||a.date-b.date).slice(0,3) : []) : ((r.phase==="finished"||r.phase==="paused"||r.teamFinishers.length>=3) ? r.teamFinishers.slice(0,3) : []) };
 }
 function saveRecord(r,mode,name,timeMs) {
   const record={mode,name,timeMs:Math.max(1,Math.round(timeMs)),date:Date.now()};
@@ -39,7 +39,7 @@ function finishTeam(r,p) {
   saveRecord(r,"team",p.name,timeMs);maybeEndTeam(r);
 }
 function clearCurrentRace(r){
-  r.running=false;r.startedAt=0;r.phase="idle";r.teamParticipants.clear();r.teamFinishers=[];r.soloRuns.clear();r.soloFinishers.clear();
+  r.running=false;r.startedAt=0;r.countdownStartAt=0;r.phase="idle";r.teamParticipants.clear();r.teamFinishers=[];r.soloRuns.clear();r.soloFinishers.clear();
   r.players.forEach(p=>{p.progress=0;p.volume=0;p.finished=false;p.finishPlace=null;p.bonusApplied=false;});
 }
 function broadcast(id) { io.to(id).emit("state", snapshot(id)); }
@@ -117,11 +117,11 @@ io.on("connection", socket => {
   socket.on("host", ({action,mode}) => {
     if(socket.data.role!=="host") return;
     const id=socket.data.room||"RACE"; const r=roomFor(id);
-    if(action==="start" && r.mode==="team"){
+    if(action==="start" && r.mode==="team" && r.phase!=="countdown"){
       if(r.countdownTimer)clearTimeout(r.countdownTimer);
       clearCurrentRace(r);r.phase="countdown";r.players.forEach(p=>{if(p.instagramBonus){p.progress=1.5;p.bonusApplied=true;}});
-      const startAt=Date.now()+4000;io.to(id).emit("countdown",{startAt});broadcast(id);
-      r.countdownTimer=setTimeout(()=>{r.running=true;r.phase="running";r.startedAt=Date.now();r.teamParticipants=new Set(r.players.keys());r.players.forEach(p=>{if(p.instagramBonus&&!p.bonusApplied){p.progress=1.5;p.bonusApplied=true;}});r.countdownTimer=null;maybeEndTeam(r);broadcast(id);},4000);
+      const duration=3000;const startAt=Date.now()+duration;r.countdownStartAt=startAt;io.to(id).emit("countdown",{startAt,remainingMs:duration});
+      r.countdownTimer=setTimeout(()=>{r.running=true;r.phase="running";r.startedAt=Date.now();r.teamParticipants=new Set(r.players.keys());r.players.forEach(p=>{if(p.instagramBonus&&!p.bonusApplied){p.progress=1.5;p.bonusApplied=true;}});r.countdownTimer=null;r.countdownStartAt=0;maybeEndTeam(r);broadcast(id);},duration);
     }
     if(action==="stop"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}r.running=false;r.phase=r.teamFinishers.length?"finished":"paused";}
     if(action==="reset"){if(r.countdownTimer){clearTimeout(r.countdownTimer);r.countdownTimer=null;io.to(id).emit("countdown-cancel");}clearCurrentRace(r);}
